@@ -1,0 +1,17 @@
+Manifest-Version: 1.0
+Created-By: Maven Source Plugin 3.3.1
+Specification-Title: Quarkus LangChain4j - Ollama - Runtime
+Specification-Version: 1.2
+Implementation-Title: Quarkus LangChain4j - Ollama - Runtime
+Implementation-Version: 1.2.2
+Implementation-URL: https://quarkiverse.io
+Java-Vendor: Eclipse Adoptium
+Java-Version: 23.0.2
+Os-Arch: amd64
+Os-Name: Linux
+Os-Version: 6.14.0-1012-azure
+Scm-Connection: scm:git:git@github.com:quarkiverse/quarkus-langchain4j.g
+ it
+Scm-Revision: 12463a9e610226c776c7c8c2ef4e222bf5ff7eab
+Scm-Url: https://github.com/quarkiverse/quarkus-langchain4j
+

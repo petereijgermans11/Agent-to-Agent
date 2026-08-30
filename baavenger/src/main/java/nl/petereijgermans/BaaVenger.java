@@ -8,11 +8,9 @@ import dev.langchain4j.service.V;
 
 import java.util.Map;
 
-import static java.io.IO.*;
-
 public class BaaVenger {
 
-    static void main(String[] args) {
+    public static void main(String[] args) {
 
         ChatModel model = OllamaChatModel.builder()
                 .baseUrl("http://localhost:11434")
@@ -25,33 +23,38 @@ public class BaaVenger {
         var nickWooly = AgenticServices
                 .agentBuilder(Wooly.class)
                 .chatModel(model)
-                .outputName("object")
+                .outputKey("object")
                 .build();
 
+        System.out.println("Fetching agent card from http://localhost:8080");
         var ironRam = AgenticServices
                 .a2aBuilder("http://localhost:8080", IronRam.class)
-                .inputNames("object")
-                .outputName("stones")
+                .inputKeys("object")
+                .outputKey("stones")
                 .build();
+        System.out.println("Agent card fetched from http://localhost:8080");
 
+        System.out.println("Fetching agent card from http://localhost:8081");
         var bruce = AgenticServices
                 .a2aBuilder("http://localhost:8081", Bruce.class)
-                .inputNames("stones")
-                .outputName("result")
+                .inputKeys("stones")
+                .outputKey("result")
                 .build();
+        System.out.println("Agent card fetched from http://localhost:8081");
 
 
         var executeMission = AgenticServices.sequenceBuilder()
                 .subAgents(nickWooly, ironRam, bruce)
-                .outputName("result")
+                .outputKey("result")
                 .build();
 
+        System.out.println("Executing mission...");
         Object invoke = executeMission.invoke(Map.of("mission", """
                 BaaNos just destroy half the universe using the infinity stones.
                 The only way to reverse it is to quickly collect the infinity stones and snap it.
                 """));
-        println("-------- Mission results ---------");
-        println(invoke);
+        System.out.println("-------- Mission results ---------");
+        System.out.println(invoke);
     }
 
     public interface IronRam {

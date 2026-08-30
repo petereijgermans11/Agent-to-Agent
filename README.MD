@@ -1,96 +1,147 @@
 # A2A (Agent-to-Agent) Communication Demo Project
 
-This repository contains a demonstration of Agent-to-Agent (A2A) communication using Java and various frameworks. The project showcases different approaches to implementing A2A patterns with LangChain4j and Quarkus.
+This repo has two A2A demos:
 
-## Project Structure
+1. **Core A2A orchestration** — `baavenger` delegates between `ironram` and `bruce-baaner`
+2. **Travel Planner A2A** — `baavenger` runs a web UI and orchestrates `travel-research`, `travel-experience`, and `travel-guardian`
 
-This repository is organized into three main directories, each representing a different component of the A2A communication ecosystem:
+---
 
-### 📁 `baavenger/`
-**A2A Client Usage Example**
-- **Technology**: Pure Java (Java 25) with Maven
-- **Purpose**: Demonstrates client-side usage of A2A communication
-- **Key Dependencies**:
-  - LangChain4j Agentic framework (v1.7.1-beta14)
-  - LangChain4j Ollama integration
-  - LangChain4j A2A support
-- **Description**: This module shows how to implement an A2A client that can communicate with other agents using the LangChain4j framework.
+## Project structure
 
-### 📁 `bruce-baaner/`
-**Quarkus-based A2A Component**
-- **Technology**: Quarkus Framework
-- **Purpose**: Provides REST-based A2A communication services
-- **Key Features**:
-  - REST Jackson support for JSON serialization
-  - A2A Java SDK integration (v0.3.0.Beta1)
-  - Quarkus development mode with live reload
-- **Description**: A Quarkus application that serves as an intermediary component in the A2A communication chain, providing RESTful endpoints for agent interactions.
+| Directory | Role | Port |
+|-----------|------|------|
+| `ironram/` | Quarkus A2A server — IronRam | 8080 |
+| `bruce-baaner/` | Quarkus A2A server — Bruce Baaner | 8081 |
+| `travel-research/` | Travel research + flights + hotels | 8082 |
+| `travel-experience/` | Events + itinerary builder | 8083 |
+| `travel-guardian/` | Budget validator | 8084 |
+| `baavenger/` | Orchestrator client + Travel Planner UI | 8090 |
 
-### 📁 `ironram/`
-**A2A Server Implementation**
-- **Technology**: Quarkus Framework with LangChain4j
-- **Purpose**: Server-side A2A communication hub
-- **Key Features**:
-  - LangChain4j Ollama integration
-  - REST Jackson support
-  - Native executable support
-- **Description**: The main server component that handles A2A communication requests and orchestrates interactions between different agents.
+---
 
-## Getting Started
+## Prerequisites
 
-### Prerequisites
-- Java 25 (for baavenger)
-- Java 17+ (for Quarkus applications)
-- Maven 3.8+
-- Docker (optional, for containerized builds)
+| Tool | Version |
+|------|---------|
+| Java (Temurin) | 25 |
+| Maven | 3.8+ |
+| Ollama | latest |
 
-### Running the Applications
+---
 
-#### Baavenger (Client)
+## 1. Start Ollama
+
 ```bash
-cd baavenger
-mvn clean compile exec:java
+ollama serve
+ollama pull granite4:latest
 ```
 
-#### Bruce-Baaner (Quarkus Component)
+Verify:
 ```bash
-cd bruce-baaner
-./mvnw quarkus:dev
+curl http://localhost:11434/api/tags
 ```
-Access the Dev UI at: http://localhost:8080/q/dev/
 
-#### Ironram (A2A Server)
+---
+
+## 2. Start the A2A servers
+
+### Core demo
+
 ```bash
 cd ironram
-./mvnw quarkus:dev
+JAVA_HOME=/Library/Java/JavaVirtualMachines/temurin-25.jdk/Contents/Home ./mvnw quarkus:dev
 ```
-Access the Dev UI at: http://localhost:8080/q/dev/
 
-### Building for Production
+```bash
+cd bruce-baaner
+JAVA_HOME=/Library/Java/JavaVirtualMachines/temurin-25.jdk/Contents/Home ./mvnw quarkus:dev -Dquarkus.http.port=8081
+```
 
-Each Quarkus application can be packaged as:
-- **JAR**: `./mvnw package`
-- **Uber-JAR**: `./mvnw package -Dquarkus.package.jar.type=uber-jar`
-- **Native executable**: `./mvnw package -Dnative`
+### Travel Planner A2A
 
-## Architecture Overview
+```bash
+cd /Users/petereijgermans/Desktop/Agent-to-Agent
+JAVA_HOME=/Library/Java/JavaVirtualMachines/temurin-25.jdk/Contents/Home mvn -pl travel-research quarkus:dev
+```
 
-The project demonstrates a complete A2A communication flow:
+```bash
+cd /Users/petereijgermans/Desktop/Agent-to-Agent
+JAVA_HOME=/Library/Java/JavaVirtualMachines/temurin-25.jdk/Contents/Home mvn -pl travel-experience quarkus:dev
+```
 
-1. **baavenger** acts as a client agent that initiates communication
-2. **bruce-baaner** serves as a middleware component handling REST-based interactions
-3. **ironram** functions as the central server managing agent communications
+```bash
+cd /Users/petereijgermans/Desktop/Agent-to-Agent
+JAVA_HOME=/Library/Java/JavaVirtualMachines/temurin-25.jdk/Contents/Home mvn -pl travel-guardian quarkus:dev
+```
 
-## Key Technologies
+Wait for:
+- `Listening on: http://localhost:8080`
+- `Listening on: http://localhost:8081`
+- `Listening on: http://localhost:8082`
+- `Listening on: http://localhost:8083`
+- `Listening on: http://localhost:8084`
 
-- **LangChain4j**: Framework for building AI applications with agent capabilities
-- **Quarkus**: Supersonic Subatomic Java framework for cloud-native applications
-- **Ollama**: Local LLM runtime integration
-- **A2A SDK**: Specialized SDK for agent-to-agent communication patterns
+---
 
-## Development Notes
+## 3. Run the demos
 
-- The project uses preview features of Java (enable with `--enable-preview`)
-- All Quarkus applications support hot reload in development mode
-- Native compilation is supported for optimal performance in production
-- Docker support is available for containerized deployments
+### Core A2A orchestration
+
+```bash
+cd baavenger
+JAVA_HOME=/Library/Java/JavaVirtualMachines/temurin-25.jdk/Contents/Home mvn clean compile exec:java
+```
+
+Expected output includes fetching the agent cards from 8080 and 8081, then the final mission result.
+
+### Travel Planner A2A UI
+
+```bash
+cd baavenger
+bash start-travel-planner.sh
+```
+
+Then open:
+
+```text
+http://localhost:8090
+```
+
+The UI shows the live A2A chain:
+
+```text
+TravelResearch (8082) → TravelExperience (8083) → TravelGuardian (8084)
+```
+
+`TravelExperience` is split into substeps in the UI:
+
+```text
+TravelExperience:brief → TravelExperience:events → TravelExperience:itinerary
+```
+
+If a substep fails or returns empty model output, the UI marks it as `needs_review` instead of staying on `Working...`.
+
+---
+
+## Travel Planner flow
+
+Enter a request like:
+
+> Plan a 4-day New York conference trip in September, budget 1900 EUR, with a food event and live music evening and cinema.
+
+The orchestrator fetches the agent cards, sends the request to `travel-research`, passes the result to `travel-experience`, and then validates it in `travel-guardian`.
+
+---
+
+## Production build
+
+```bash
+./mvnw package -Dquarkus.package.jar.type=uber-jar
+```
+
+Native build:
+
+```bash
+./mvnw package -Dnative
+```
