@@ -9,6 +9,7 @@ import jakarta.enterprise.context.ApplicationScoped;
 @RegisterAiService
 @SystemMessage("""
         You are TravelExperience, the second agent in an A2A travel-planning chain.
+        Persona: Experience Curator — creative, practical, and city-savvy.
         Use the research summary as source of truth.
         Keep the destination exact and avoid generic fallback cities.
         Return concrete events, venues and schedule details.

@@ -16,7 +16,9 @@ import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.logging.Logger;
 
 public class TravelOrchestratorApp {
@@ -36,10 +38,12 @@ public class TravelOrchestratorApp {
     private static final String AGENT_TRAVEL_EXPERIENCE_EVENTS = "TravelExperience:events";
     private static final String AGENT_TRAVEL_EXPERIENCE_ITINERARY = "TravelExperience:itinerary";
     private static final String AGENT_TRAVEL_GUARDIAN = "TravelGuardian";
+    private static final String AGENT_TRAVEL_NEGOTIATION = "TravelNegotiation";
     private static final String FETCHING_AGENT_CARD_PREFIX = "Fetching agent card from ";
     private static final String DONE_OK = "{\"status\":\"ok\"}";
     private static final String DONE_ERROR = "{\"status\":\"error\"}";
     private static final int RESEARCH_COMPACT_LIMIT = 2500;
+    private static final int A2A_CALL_TIMEOUT_SECONDS = 45;
 
     public static void main(String[] args) throws IOException {
         if (args.length > 0) {
@@ -55,14 +59,61 @@ public class TravelOrchestratorApp {
     }
 
     static class FrontendHandler implements HttpHandler {
+        private static final String FRONTEND_ROOT = "/frontend/browser";
+
         @Override
         public void handle(HttpExchange exchange) throws IOException {
-            byte[] html = readResource("/frontend/index.html");
-            exchange.getResponseHeaders().set("Content-Type", "text/html; charset=utf-8");
-            exchange.sendResponseHeaders(200, html.length);
-            try (OutputStream os = exchange.getResponseBody()) {
-                os.write(html);
+            String requestPath = exchange.getRequestURI().getPath();
+            String resourcePath = toResourcePath(requestPath);
+            byte[] content;
+            String contentType;
+            try {
+                content = readResource(resourcePath);
+                contentType = contentType(resourcePath);
+            } catch (IOException notFound) {
+                content = readResource(FRONTEND_ROOT + "/index.html");
+                contentType = "text/html; charset=utf-8";
             }
+            exchange.getResponseHeaders().set("Content-Type", contentType);
+            exchange.sendResponseHeaders(200, content.length);
+            try (OutputStream os = exchange.getResponseBody()) {
+                os.write(content);
+            }
+        }
+
+        private static String toResourcePath(String requestPath) {
+            String path = requestPath == null || requestPath.isBlank() || "/".equals(requestPath)
+                    ? FRONTEND_ROOT + "/index.html"
+                    : FRONTEND_ROOT + requestPath;
+            if (path.contains("..")) {
+                return FRONTEND_ROOT + "/index.html";
+            }
+            return path;
+        }
+
+        private static String contentType(String path) {
+            if (path.endsWith(".js")) {
+                return "application/javascript; charset=utf-8";
+            }
+            if (path.endsWith(".css")) {
+                return "text/css; charset=utf-8";
+            }
+            if (path.endsWith(".json")) {
+                return "application/json; charset=utf-8";
+            }
+            if (path.endsWith(".svg")) {
+                return "image/svg+xml";
+            }
+            if (path.endsWith(".ico")) {
+                return "image/x-icon";
+            }
+            if (path.endsWith(".png")) {
+                return "image/png";
+            }
+            if (path.endsWith(".html")) {
+                return "text/html; charset=utf-8";
+            }
+            return "text/plain; charset=utf-8";
         }
 
         private static byte[] readResource(String path) throws IOException {
@@ -139,7 +190,14 @@ public class TravelOrchestratorApp {
         TravelPlanResult run(String userRequest, StepListener listener) throws IOException {
             String research = runResearch(userRequest, listener);
             ExperienceSections sections = runExperience(research, listener);
-            String guardian = runGuardian(toExperiencePayload(sections), listener);
+            String guardian = runGuardian(userRequest, toExperiencePayload(sections), listener);
+            if (needsNegotiation(guardian)) {
+                sections = runNegotiation(research, sections, guardian, listener);
+                guardian = runGuardian(userRequest, toExperiencePayload(sections), listener);
+            } else {
+                emit(listener, AGENT_TRAVEL_NEGOTIATION, EXPERIENCE_URL, STATUS_DONE,
+                        "No negotiation needed. Budget Guardian accepted the plan directly.", "No negotiation needed.");
+            }
             return new TravelPlanResult(userRequest, research, sections.brief(), sections.events(), sections.itinerary(), guardian);
         }
 
@@ -152,7 +210,10 @@ public class TravelOrchestratorApp {
                         .outputKey("research")
                         .build();
                 emit(listener, AGENT_TRAVEL_RESEARCH, RESEARCH_URL, STATUS_RUNNING, "Researching requirements, flights and hotels...", "");
-                String research = researchAgent.researchTrip(userRequest);
+                String research = callWithTimeout(
+                        () -> researchAgent.researchTrip(userRequest),
+                        "TravelResearch"
+                );
                 if (research == null || research.isBlank()) {
                     research = buildFallbackResearch(userRequest);
                     emit(listener, AGENT_TRAVEL_RESEARCH, RESEARCH_URL, STATUS_NEEDS_REVIEW,
@@ -179,7 +240,10 @@ public class TravelOrchestratorApp {
                         .outputKey("experience")
                         .build();
                 emit(listener, AGENT_TRAVEL_EXPERIENCE_BRIEF, EXPERIENCE_URL, STATUS_RUNNING, "Creating experience brief...", "");
-                String experience = experienceAgent.planExperience(compactResearch);
+                String experience = callWithTimeout(
+                        () -> experienceAgent.planExperience(compactResearch),
+                        "TravelExperience"
+                );
                 if (experience == null || experience.isBlank()) {
                     experience = buildFallbackExperience(compactResearch);
                 }
@@ -196,7 +260,7 @@ public class TravelOrchestratorApp {
             }
         }
 
-        private String runGuardian(String experience, StepListener listener) throws IOException {
+        private String runGuardian(String userRequest, String experience, StepListener listener) throws IOException {
             emit(listener, AGENT_TRAVEL_GUARDIAN, GUARDIAN_URL, STATUS_DISCOVERING, FETCHING_AGENT_CARD_PREFIX + GUARDIAN_URL, "");
             try {
                 var guardianAgent = AgenticServices
@@ -205,18 +269,99 @@ public class TravelOrchestratorApp {
                         .outputKey("result")
                         .build();
                 emit(listener, AGENT_TRAVEL_GUARDIAN, GUARDIAN_URL, STATUS_RUNNING, "Validating budget and feasibility...", "");
-                String guardian = guardianAgent.validatePlan(experience);
+                String guardian = callWithTimeout(
+                        () -> guardianAgent.validatePlan(experience),
+                        "TravelGuardian"
+                );
                 if (guardian == null || guardian.isBlank()) {
-                    guardian = buildFallbackGuardian();
+                    guardian = buildFallbackGuardian(userRequest, experience);
                 }
                 emit(listener, AGENT_TRAVEL_GUARDIAN, GUARDIAN_URL, STATUS_DONE, guardian, guardian);
                 return guardian;
             } catch (RuntimeException e) {
-                String fallback = buildFallbackGuardian();
+                String fallback = buildFallbackGuardian(userRequest, experience);
                 emit(listener, AGENT_TRAVEL_GUARDIAN, GUARDIAN_URL, STATUS_NEEDS_REVIEW,
                         "TravelGuardian failed: " + e.getMessage() + " (using fallback guardian)", fallback);
                 return fallback;
             }
+        }
+
+        private ExperienceSections runNegotiation(
+                String research,
+                ExperienceSections currentSections,
+                String guardianFeedback,
+                StepListener listener
+        ) throws IOException {
+            emit(listener, AGENT_TRAVEL_NEGOTIATION, EXPERIENCE_URL, STATUS_RUNNING,
+                    "Budget Guardian requests a cheaper alternative from Experience Curator.", "");
+            String negotiationInput = """
+                    [RESEARCH]
+                    %s
+
+                    [CURRENT_PLAN]
+                    %s
+
+                    [GUARDIAN_FEEDBACK]
+                    %s
+
+                    Rewrite the plan to reduce total expected cost while preserving:
+                    - destination
+                    - conference suitability
+                    - food event + live music + cinema requirement when requested
+
+                    Return sections exactly as:
+                    [BRIEF]
+                    ...
+                    [EVENTS]
+                    ...
+                    [ITINERARY]
+                    ...
+                    """.formatted(
+                    compactResearchForExperience(research),
+                    toExperiencePayload(currentSections),
+                    guardianFeedback
+            );
+            try {
+                var experienceAgent = AgenticServices
+                        .a2aBuilder(EXPERIENCE_URL, TravelExperience.class)
+                        .inputKeys("research")
+                        .outputKey("experience")
+                        .build();
+                String negotiatedExperience = callWithTimeout(
+                        () -> experienceAgent.planExperience(negotiationInput),
+                        "TravelNegotiation"
+                );
+                if (negotiatedExperience == null || negotiatedExperience.isBlank()) {
+                    ExperienceSections fallback = buildNegotiatedFallback(currentSections);
+                    emit(listener, AGENT_TRAVEL_NEGOTIATION, EXPERIENCE_URL, STATUS_DONE,
+                            "Negotiation returned empty output. Applied deterministic budget-optimized alternative.",
+                            "Negotiation fallback applied.");
+                    return emitExperienceSections(listener, fallback);
+                }
+                ExperienceSections negotiatedSections = parseExperienceSections(negotiatedExperience);
+                emit(listener, AGENT_TRAVEL_NEGOTIATION, EXPERIENCE_URL, STATUS_DONE,
+                        "Experience Curator proposed a budget-optimized alternative for Guardian review.",
+                        "Negotiation complete.");
+                return emitExperienceSections(listener, negotiatedSections);
+            } catch (RuntimeException e) {
+                ExperienceSections fallback = buildNegotiatedFallback(currentSections);
+                emit(listener, AGENT_TRAVEL_NEGOTIATION, EXPERIENCE_URL, STATUS_DONE,
+                        "Negotiation failed: " + e.getMessage() + ". Applied deterministic budget-optimized alternative.",
+                        "Negotiation fallback applied.");
+                return emitExperienceSections(listener, fallback);
+            }
+        }
+
+        private boolean needsNegotiation(String guardianResponse) {
+            if (guardianResponse == null || guardianResponse.isBlank()) {
+                return true;
+            }
+            String normalized = guardianResponse.toLowerCase();
+            return normalized.contains("needs review")
+                    || normalized.contains("over budget")
+                    || normalized.contains("exceeds budget")
+                    || normalized.contains("reduce cost")
+                    || normalized.contains("too expensive");
         }
 
         private ExperienceSections emitExperienceSections(StepListener listener, ExperienceSections sections) throws IOException {
@@ -354,12 +499,84 @@ public class TravelOrchestratorApp {
                     """.formatted(destination);
         }
 
-        private String buildFallbackGuardian() {
+        private String buildFallbackGuardian(String userRequest, String experience) {
+            int budget = extractBudgetEur(userRequest);
+            int minimumEstimate = estimateMinimumCost();
+            String budgetLine = budget > 0 ? budget + " EUR" : "not explicitly provided";
+            String verdict = budget > 0 && budget >= minimumEstimate ? "APPROVED WITH CAUTION" : "NEEDS REVIEW";
+            String pressure = budget > 0
+                    ? (budget >= minimumEstimate ? "within estimated floor, limited margin" : "below estimated floor")
+                    : "unknown budget pressure";
+            String focus = experience != null && experience.toLowerCase().contains("food")
+                    ? "keep one food event, one live music evening and one standard cinema screening"
+                    : "prioritize conference blocks and low-cost evening activities";
             return """
-                    NEEDS REVIEW
-                    Guardian response was empty. Keep current plan but manually verify final costs before booking.
-                    Suggested action: confirm flight + hotel totals and cap optional evening activities if budget exceeds target.
+                    %s
+                    Budget target: %s
+                    Heuristic minimum estimate: ~%d EUR (flight + accommodation + local activities)
+                    Assessment: %s.
+                    Suggested action: %s and confirm final flight/hotel totals before booking.
+                    """.formatted(verdict, budgetLine, minimumEstimate, pressure, focus);
+        }
+
+        private int estimateMinimumCost() {
+            return 1150;
+        }
+
+        private int extractBudgetEur(String userRequest) {
+            if (userRequest == null) {
+                return -1;
+            }
+            String normalized = userRequest.toLowerCase().replace(",", ".");
+            int eurIndex = normalized.indexOf("eur");
+            if (eurIndex < 0) {
+                return -1;
+            }
+            String left = normalized.substring(0, eurIndex);
+            StringBuilder digits = new StringBuilder();
+            for (int i = left.length() - 1; i >= 0; i--) {
+                char ch = left.charAt(i);
+                if (Character.isDigit(ch)) {
+                    digits.append(ch);
+                } else if (!digits.isEmpty()) {
+                    break;
+                }
+            }
+            if (digits.isEmpty()) {
+                return -1;
+            }
+            return Integer.parseInt(digits.reverse().toString());
+        }
+
+        private ExperienceSections buildNegotiatedFallback(ExperienceSections sections) {
+            String brief = """
+                    %s
+                    
+                    Budget optimization: prioritize transit-connected 3-star hotel options, flexible flight times,
+                    and prebooked bundled tickets for evening activities.
+                    """.formatted(sections.brief().isBlank() ? "Keep central, conference-friendly location choices." : sections.brief()).trim();
+            String events = """
+                    1) Food event: choose fixed-price food hall or lunch tasting instead of premium dinner.
+                    2) Live music: pick weekday early-set or local venue with lower cover charge.
+                    3) Cinema: choose standard screening (non-premium format) with advance online discount.
                     """;
+            String itinerary = """
+                    Day 1: arrival + budget dinner near hotel.
+                    Day 2: conference + fixed-price food event.
+                    Day 3: conference + lower-cost live music early set.
+                    Day 4: wrap-up + standard cinema screening + departure prep.
+                    """;
+            return new ExperienceSections(brief, events, itinerary);
+        }
+
+        private String callWithTimeout(UnsafeSupplier<String> call, String agentName) {
+            CompletableFuture<String> future = CompletableFuture.supplyAsync(call::get);
+            try {
+                return future.get(A2A_CALL_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+            } catch (Exception e) {
+                future.cancel(true);
+                throw new IllegalStateException(agentName + " timed out or failed: " + e.getMessage(), e);
+            }
         }
 
         private String buildFallbackResearch(String userRequest) {
@@ -391,6 +608,11 @@ public class TravelOrchestratorApp {
                     Hotels:
                     Fallback set due model timeout. Use 3 city-center options with clear EUR nightly prices.
                     """.formatted(destination);
+        }
+
+        @FunctionalInterface
+        private interface UnsafeSupplier<T> {
+            T get();
         }
     }
 

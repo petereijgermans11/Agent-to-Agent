@@ -1,0 +1,73 @@
+<div class="container">
+  <h1>✈️ Travel Planner A2A Console</h1>
+  <p class="subtitle">A2A cast: Researcher (8082), Experience Curator (8083), Budget Guardian (8084) with optional negotiation round.</p>
+
+  <div class="row">
+    <div class="panel">
+      <h3>Your travel request</h3>
+      <textarea [(ngModel)]="request" [disabled]="running"></textarea>
+      <button (click)="runWorkflow()" [disabled]="running">
+        {{ running ? '⏳ Running... (working on agents)' : '▶ Run agent workflow' }}
+      </button>
+      <div *ngIf="running" class="status-live" aria-live="polite" aria-atomic="true">
+        Processing: {{ lastAgent ? lastAgent : 'initializing...' }}
+      </div>
+    </div>
+    <div class="panel">
+      <h3>Agent pipeline</h3>
+      <p class="pipeline-status" aria-live="polite">{{ running ? 'Live execution in progress' : 'Ready to run' }}</p>
+      <div class="pipeline">
+        <span
+          class="chip"
+          [ngClass]="statuses[agent.name] || 'waiting'"
+          *ngFor="let agent of agents; trackBy: trackByAgent"
+          [attr.aria-label]="agent.avatar + ' ' + agent.role + ' - ' + (statuses[agent.name] || 'waiting')"
+        >
+          {{ agent.avatar }} {{ agent.role }} · {{ agent.endpoint.split(':').pop() }}
+        </span>
+      </div>
+    </div>
+  </div>
+
+  <div class="panel mt">
+    <h3>Live agent conversation</h3>
+    <div class="conversation" role="log" aria-live="polite" aria-label="Agent responses">
+      <div *ngIf="!messages.length && running" class="msg placeholder">
+        <p class="body">Waiting for agent responses...</p>
+      </div>
+      <div class="msg" [ngClass]="message.status" *ngFor="let message of messages">
+        <div class="agent-name">
+          {{ message.label }} <span class="endpoint" *ngIf="message.endpoint">• {{ message.endpoint }}</span>
+          <span class="status-badge" [ngClass]="message.status">{{ message.status }}</span>
+        </div>
+        <p class="body">{{ message.body }}</p>
+      </div>
+    </div>
+  </div>
+
+  <div class="panel mt" *ngIf="finalResult">
+    <h3>✅ Final travel plan</h3>
+    <div class="result-grid">
+      <div class="result-card">
+        <h4>🗺️ Research</h4>
+        <p>{{ finalResult.research }}</p>
+      </div>
+      <div class="result-card">
+        <h4>🧭 Experience brief</h4>
+        <p>{{ finalResult.experienceBrief }}</p>
+      </div>
+      <div class="result-card">
+        <h4>🎭 Experience events</h4>
+        <p>{{ finalResult.experienceEvents }}</p>
+      </div>
+      <div class="result-card itinerary-card">
+        <h4>📅 Experience itinerary</h4>
+        <p>{{ finalResult.experienceItinerary }}</p>
+      </div>
+      <div class="result-card itinerary-card">
+        <h4>🛡️ Guardian validation</h4>
+        <p>{{ finalResult.guardian }}</p>
+      </div>
+    </div>
+  </div>
+</div>

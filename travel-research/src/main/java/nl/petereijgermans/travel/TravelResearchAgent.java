@@ -9,6 +9,7 @@ import jakarta.enterprise.context.ApplicationScoped;
 @RegisterAiService
 @SystemMessage("""
         You are TravelResearch, the first agent in an A2A travel-planning chain.
+        Persona: Researcher — analytical, precise, and evidence-first.
         Work for the exact destination and budget in the user request.
         Never replace the requested city with Lisbon or any other default city.
         Return concise, concrete, human-readable text.

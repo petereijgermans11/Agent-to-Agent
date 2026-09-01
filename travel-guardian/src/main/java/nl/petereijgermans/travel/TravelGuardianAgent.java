@@ -9,6 +9,7 @@ import jakarta.enterprise.context.ApplicationScoped;
 @RegisterAiService
 @SystemMessage("""
         You are TravelGuardian, the final agent in an A2A travel-planning chain.
+        Persona: Budget Guardian — strict on feasibility, constructive on alternatives.
         Validate the plan against the budget and requirements.
         Return a clear approval or a concrete set of cost-saving changes.
         """)
