@@ -44,6 +44,16 @@ public class TravelOrchestratorApp {
     private static final String DONE_ERROR = "{\"status\":\"error\"}";
     private static final int RESEARCH_COMPACT_LIMIT = 2500;
     private static final int A2A_CALL_TIMEOUT_SECONDS = 45;
+    private static final String FRONTEND_INDEX_PATH = "/index.html";
+    private static final String OUTPUT_KEY_RESEARCH = "research";
+    private static final String OUTPUT_KEY_EXPERIENCE = "experience";
+    private static final String OUTPUT_KEY_RESULT = "result";
+    private static final String INPUT_KEY_RESEARCH = "research";
+    private static final String INPUT_KEY_EXPERIENCE = "experience";
+    private static final String TRUNCATED_SUFFIX = "\n...[truncated for A2A payload]";
+    private static final int CLIP_REQUIREMENTS = 800;
+    private static final int CLIP_FLIGHTS = 900;
+    private static final int CLIP_HOTELS = 700;
 
     public static void main(String[] args) throws IOException {
         if (args.length > 0) {
@@ -70,8 +80,8 @@ public class TravelOrchestratorApp {
             try {
                 content = readResource(resourcePath);
                 contentType = contentType(resourcePath);
-            } catch (IOException notFound) {
-                content = readResource(FRONTEND_ROOT + "/index.html");
+            } catch (IOException _) {
+                content = readResource(FRONTEND_ROOT + FRONTEND_INDEX_PATH);
                 contentType = "text/html; charset=utf-8";
             }
             exchange.getResponseHeaders().set("Content-Type", contentType);
@@ -82,11 +92,12 @@ public class TravelOrchestratorApp {
         }
 
         private static String toResourcePath(String requestPath) {
-            String path = requestPath == null || requestPath.isBlank() || "/".equals(requestPath)
-                    ? FRONTEND_ROOT + "/index.html"
-                    : FRONTEND_ROOT + requestPath;
+            if (requestPath == null || requestPath.isBlank() || "/".equals(requestPath)) {
+                return FRONTEND_ROOT + FRONTEND_INDEX_PATH;
+            }
+            String path = FRONTEND_ROOT + requestPath;
             if (path.contains("..")) {
-                return FRONTEND_ROOT + "/index.html";
+                return FRONTEND_ROOT + FRONTEND_INDEX_PATH;
             }
             return path;
         }
@@ -207,12 +218,12 @@ public class TravelOrchestratorApp {
                 var researchAgent = AgenticServices
                         .a2aBuilder(RESEARCH_URL, TravelResearch.class)
                         .inputKeys("request")
-                        .outputKey("research")
+                        .outputKey(OUTPUT_KEY_RESEARCH)
                         .build();
                 emit(listener, AGENT_TRAVEL_RESEARCH, RESEARCH_URL, STATUS_RUNNING, "Researching requirements, flights and hotels...", "");
                 String research = callWithTimeout(
                         () -> researchAgent.researchTrip(userRequest),
-                        "TravelResearch"
+                        AGENT_TRAVEL_RESEARCH
                 );
                 if (research == null || research.isBlank()) {
                     research = buildFallbackResearch(userRequest);
@@ -236,8 +247,8 @@ public class TravelOrchestratorApp {
             try {
                 var experienceAgent = AgenticServices
                         .a2aBuilder(EXPERIENCE_URL, TravelExperience.class)
-                        .inputKeys("research")
-                        .outputKey("experience")
+                        .inputKeys(INPUT_KEY_RESEARCH)
+                        .outputKey(OUTPUT_KEY_EXPERIENCE)
                         .build();
                 emit(listener, AGENT_TRAVEL_EXPERIENCE_BRIEF, EXPERIENCE_URL, STATUS_RUNNING, "Creating experience brief...", "");
                 String experience = callWithTimeout(
@@ -265,13 +276,13 @@ public class TravelOrchestratorApp {
             try {
                 var guardianAgent = AgenticServices
                         .a2aBuilder(GUARDIAN_URL, TravelGuardian.class)
-                        .inputKeys("experience")
-                        .outputKey("result")
+                        .inputKeys(INPUT_KEY_EXPERIENCE)
+                        .outputKey(OUTPUT_KEY_RESULT)
                         .build();
                 emit(listener, AGENT_TRAVEL_GUARDIAN, GUARDIAN_URL, STATUS_RUNNING, "Validating budget and feasibility...", "");
                 String guardian = callWithTimeout(
                         () -> guardianAgent.validatePlan(experience),
-                        "TravelGuardian"
+                        AGENT_TRAVEL_GUARDIAN
                 );
                 if (guardian == null || guardian.isBlank()) {
                     guardian = buildFallbackGuardian(userRequest, experience);
@@ -324,12 +335,12 @@ public class TravelOrchestratorApp {
             try {
                 var experienceAgent = AgenticServices
                         .a2aBuilder(EXPERIENCE_URL, TravelExperience.class)
-                        .inputKeys("research")
-                        .outputKey("experience")
+                        .inputKeys(INPUT_KEY_RESEARCH)
+                        .outputKey(OUTPUT_KEY_EXPERIENCE)
                         .build();
                 String negotiatedExperience = callWithTimeout(
                         () -> experienceAgent.planExperience(negotiationInput),
-                        "TravelNegotiation"
+                        AGENT_TRAVEL_NEGOTIATION
                 );
                 if (negotiatedExperience == null || negotiatedExperience.isBlank()) {
                     ExperienceSections fallback = buildNegotiatedFallback(currentSections);
@@ -365,12 +376,18 @@ public class TravelOrchestratorApp {
         }
 
         private ExperienceSections emitExperienceSections(StepListener listener, ExperienceSections sections) throws IOException {
-            emit(listener, AGENT_TRAVEL_EXPERIENCE_BRIEF, EXPERIENCE_URL, statusForSection(sections.brief()),
-                    messageForSection("Brief section missing", sections.brief()), sections.brief());
-            emit(listener, AGENT_TRAVEL_EXPERIENCE_EVENTS, EXPERIENCE_URL, statusForSection(sections.events()),
-                    messageForSection("Events section missing", sections.events()), sections.events());
-            emit(listener, AGENT_TRAVEL_EXPERIENCE_ITINERARY, EXPERIENCE_URL, statusForSection(sections.itinerary()),
-                    messageForSection("Itinerary section missing", sections.itinerary()), sections.itinerary());
+            emit(listener, AGENT_TRAVEL_EXPERIENCE_BRIEF, EXPERIENCE_URL,
+                    sections.brief().isBlank() ? STATUS_NEEDS_REVIEW : STATUS_DONE,
+                    sections.brief().isBlank() ? "Brief section missing" : sections.brief(),
+                    sections.brief());
+            emit(listener, AGENT_TRAVEL_EXPERIENCE_EVENTS, EXPERIENCE_URL,
+                    sections.events().isBlank() ? STATUS_NEEDS_REVIEW : STATUS_DONE,
+                    sections.events().isBlank() ? "Events section missing" : sections.events(),
+                    sections.events());
+            emit(listener, AGENT_TRAVEL_EXPERIENCE_ITINERARY, EXPERIENCE_URL,
+                    sections.itinerary().isBlank() ? STATUS_NEEDS_REVIEW : STATUS_DONE,
+                    sections.itinerary().isBlank() ? "Itinerary section missing" : sections.itinerary(),
+                    sections.itinerary());
             return sections;
         }
 
@@ -385,14 +402,6 @@ public class TravelOrchestratorApp {
                     [ITINERARY]
                     %s
                     """.formatted(sections.brief(), sections.events(), sections.itinerary());
-        }
-
-        private String statusForSection(String sectionText) {
-            return sectionText.isBlank() ? STATUS_NEEDS_REVIEW : STATUS_DONE;
-        }
-
-        private String messageForSection(String emptyMessage, String value) {
-            return value.isBlank() ? emptyMessage : value;
         }
 
         private void emit(StepListener listener, String agent, String endpoint, String status, String message, String response) throws IOException {
@@ -430,7 +439,12 @@ public class TravelOrchestratorApp {
         }
 
         private String compactResearchForExperience(String research) {
-            String text = research == null ? "" : research.trim();
+            String text;
+            if (research == null) {
+                text = "";
+            } else {
+                text = research.trim();
+            }
             if (text.length() <= RESEARCH_COMPACT_LIMIT) {
                 return text;
             }
@@ -446,7 +460,7 @@ public class TravelOrchestratorApp {
 
                     Hotels (compact):
                     %s
-                    """.formatted(clip(requirements, 800), clip(flights, 900), clip(hotels, 700));
+                    """.formatted(clip(requirements, CLIP_REQUIREMENTS), clip(flights, CLIP_FLIGHTS), clip(hotels, CLIP_HOTELS));
         }
 
         private String extractSection(String text, String startMarker, String endMarker) {
@@ -455,9 +469,14 @@ public class TravelOrchestratorApp {
                 return "";
             }
             start += startMarker.length();
-            int end = endMarker == null ? text.length() : text.indexOf(endMarker, start);
-            if (end < 0) {
+            int end;
+            if (endMarker == null) {
                 end = text.length();
+            } else {
+                end = text.indexOf(endMarker, start);
+                if (end < 0) {
+                    end = text.length();
+                }
             }
             return text.substring(start, end).trim();
         }
@@ -469,7 +488,7 @@ public class TravelOrchestratorApp {
             if (value.length() <= max) {
                 return value;
             }
-            return value.substring(0, max) + "\n...[truncated for A2A payload]";
+            return value.substring(0, max) + TRUNCATED_SUFFIX;
         }
 
         private String buildFallbackExperience(String compactResearch) {
@@ -573,6 +592,10 @@ public class TravelOrchestratorApp {
             CompletableFuture<String> future = CompletableFuture.supplyAsync(call::get);
             try {
                 return future.get(A2A_CALL_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                future.cancel(true);
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException(agentName + " was interrupted: " + e.getMessage(), e);
             } catch (Exception e) {
                 future.cancel(true);
                 throw new IllegalStateException(agentName + " timed out or failed: " + e.getMessage(), e);
