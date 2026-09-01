@@ -13,14 +13,16 @@ import io.a2a.spec.TaskState;
 import io.a2a.spec.TextPart;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.enterprise.inject.Produces;
-import jakarta.inject.Inject;
 import java.util.List;
 
 @ApplicationScoped
 public final class TravelGuardianAgentExecutorProducer {
 
-    @Inject
-    private TravelGuardianAgent travelGuardianAgent;
+    private final TravelGuardianAgent travelGuardianAgent;
+
+    public TravelGuardianAgentExecutorProducer(TravelGuardianAgent travelGuardianAgent) {
+        this.travelGuardianAgent = travelGuardianAgent;
+    }
 
     @Produces
     public AgentExecutor agentExecutor() {
@@ -61,7 +63,7 @@ public final class TravelGuardianAgentExecutorProducer {
         private String extractTextFromMessage(final Message message) {
             final StringBuilder textBuilder = new StringBuilder();
             if (message.getParts() != null) {
-                for (final Part part : message.getParts()) {
+                for (final Part<?> part : message.getParts()) {
                     if (part instanceof TextPart textPart) {
                         textBuilder.append(textPart.getText());
                     }

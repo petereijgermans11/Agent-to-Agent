@@ -1,0 +1,485 @@
+package nl.petereijgermans;
+
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpHandler;
+import com.sun.net.httpserver.HttpServer;
+import dev.langchain4j.agentic.Agent;
+import dev.langchain4j.agentic.AgenticServices;
+import dev.langchain4j.service.V;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.InetSocketAddress;
+import java.net.URLDecoder;
+import java.nio.charset.StandardCharsets;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.concurrent.Executors;
+import java.util.logging.Logger;
+
+public class TravelOrchestratorApp {
+
+    private static final Logger LOGGER = Logger.getLogger(TravelOrchestratorApp.class.getName());
+    private static final int PORT = 8090;
+    private static final String RESEARCH_URL = "http://localhost:8082";
+    private static final String EXPERIENCE_URL = "http://localhost:8083";
+    private static final String GUARDIAN_URL = "http://localhost:8084";
+    private static final String DEFAULT_REQUEST = "Plan a 4-day trip to Lisbon";
+    private static final String STATUS_DISCOVERING = "discovering";
+    private static final String STATUS_RUNNING = "running";
+    private static final String STATUS_DONE = "done";
+    private static final String STATUS_NEEDS_REVIEW = "needs_review";
+    private static final String AGENT_TRAVEL_RESEARCH = "TravelResearch";
+    private static final String AGENT_TRAVEL_EXPERIENCE_BRIEF = "TravelExperience:brief";
+    private static final String AGENT_TRAVEL_EXPERIENCE_EVENTS = "TravelExperience:events";
+    private static final String AGENT_TRAVEL_EXPERIENCE_ITINERARY = "TravelExperience:itinerary";
+    private static final String AGENT_TRAVEL_GUARDIAN = "TravelGuardian";
+    private static final String FETCHING_AGENT_CARD_PREFIX = "Fetching agent card from ";
+    private static final String DONE_OK = "{\"status\":\"ok\"}";
+    private static final String DONE_ERROR = "{\"status\":\"error\"}";
+    private static final int RESEARCH_COMPACT_LIMIT = 2500;
+
+    public static void main(String[] args) throws IOException {
+        if (args.length > 0) {
+            LOGGER.fine(() -> "Ignoring command line arguments: " + args.length);
+        }
+
+        HttpServer server = HttpServer.create(new InetSocketAddress(PORT), 0);
+        server.setExecutor(Executors.newCachedThreadPool());
+        server.createContext("/", new FrontendHandler());
+        server.createContext("/api/travel-plan/stream", new StreamHandler());
+        server.start();
+        LOGGER.info(() -> "Travel Planner UI running on http://localhost:" + PORT);
+    }
+
+    static class FrontendHandler implements HttpHandler {
+        @Override
+        public void handle(HttpExchange exchange) throws IOException {
+            byte[] html = readResource("/frontend/index.html");
+            exchange.getResponseHeaders().set("Content-Type", "text/html; charset=utf-8");
+            exchange.sendResponseHeaders(200, html.length);
+            try (OutputStream os = exchange.getResponseBody()) {
+                os.write(html);
+            }
+        }
+
+        private static byte[] readResource(String path) throws IOException {
+            try (InputStream in = TravelOrchestratorApp.class.getResourceAsStream(path)) {
+                if (in == null) {
+                    throw new IOException("Resource not found: " + path);
+                }
+                return in.readAllBytes();
+            }
+        }
+    }
+
+    static class StreamHandler implements HttpHandler {
+        private static final String EVENT_STEP = "step";
+        private static final String EVENT_FINAL = "final";
+        private static final String EVENT_DONE = "done";
+        private static final String EVENT_AGENT_ERROR = "agent_error";
+
+        @Override
+        public void handle(HttpExchange exchange) throws IOException {
+            exchange.getResponseHeaders().set("Content-Type", "text/event-stream");
+            exchange.getResponseHeaders().set("Cache-Control", "no-cache");
+            exchange.getResponseHeaders().set("Access-Control-Allow-Origin", "*");
+            exchange.sendResponseHeaders(200, 0);
+
+            Map<String, String> params = parseQuery(exchange.getRequestURI().getRawQuery());
+            String request = params.getOrDefault("request", DEFAULT_REQUEST);
+
+            OutputStream os = exchange.getResponseBody();
+            try {
+                PlannerEngine engine = new PlannerEngine();
+                TravelPlanResult result = engine.run(request, evt -> writeSse(os, EVENT_STEP, evt.toJson()));
+                writeSse(os, EVENT_FINAL, result.toJson());
+                writeSse(os, EVENT_DONE, DONE_OK);
+            } catch (IOException | RuntimeException e) {
+                writeSseSafe(os, e.getMessage());
+            } finally {
+                os.close();
+            }
+        }
+
+        private static Map<String, String> parseQuery(String query) {
+            Map<String, String> map = new LinkedHashMap<>();
+            if (query == null || query.isBlank()) {
+                return map;
+            }
+            for (String pair : query.split("&")) {
+                String[] kv = pair.split("=", 2);
+                String key = URLDecoder.decode(kv[0], StandardCharsets.UTF_8);
+                String value = kv.length > 1 ? URLDecoder.decode(kv[1], StandardCharsets.UTF_8) : "";
+                map.put(key, value);
+            }
+            return map;
+        }
+
+        private static void writeSse(OutputStream os, String event, String data) throws IOException {
+            String payload = "event: " + event + "\ndata: " + data + "\n\n";
+            os.write(payload.getBytes(StandardCharsets.UTF_8));
+            os.flush();
+        }
+
+        private static void writeSseSafe(OutputStream os, String errorMessage) {
+            try {
+                writeSse(os, EVENT_AGENT_ERROR, "{\"message\":\"" + escapeJson(errorMessage) + "\"}");
+                writeSse(os, EVENT_DONE, DONE_ERROR);
+            } catch (IOException _) {
+                LOGGER.fine("SSE connection already closed while reporting error.");
+            }
+        }
+    }
+
+    static class PlannerEngine {
+
+        TravelPlanResult run(String userRequest, StepListener listener) throws IOException {
+            String research = runResearch(userRequest, listener);
+            ExperienceSections sections = runExperience(research, listener);
+            String guardian = runGuardian(toExperiencePayload(sections), listener);
+            return new TravelPlanResult(userRequest, research, sections.brief(), sections.events(), sections.itinerary(), guardian);
+        }
+
+        private String runResearch(String userRequest, StepListener listener) throws IOException {
+            emit(listener, AGENT_TRAVEL_RESEARCH, RESEARCH_URL, STATUS_DISCOVERING, FETCHING_AGENT_CARD_PREFIX + RESEARCH_URL, "");
+            try {
+                var researchAgent = AgenticServices
+                        .a2aBuilder(RESEARCH_URL, TravelResearch.class)
+                        .inputKeys("request")
+                        .outputKey("research")
+                        .build();
+                emit(listener, AGENT_TRAVEL_RESEARCH, RESEARCH_URL, STATUS_RUNNING, "Researching requirements, flights and hotels...", "");
+                String research = researchAgent.researchTrip(userRequest);
+                if (research == null || research.isBlank()) {
+                    research = buildFallbackResearch(userRequest);
+                    emit(listener, AGENT_TRAVEL_RESEARCH, RESEARCH_URL, STATUS_NEEDS_REVIEW,
+                            "TravelResearch returned empty output, using fallback research.", research);
+                    return research;
+                }
+                emit(listener, AGENT_TRAVEL_RESEARCH, RESEARCH_URL, STATUS_DONE, research, research);
+                return research;
+            } catch (RuntimeException e) {
+                String fallback = buildFallbackResearch(userRequest);
+                emit(listener, AGENT_TRAVEL_RESEARCH, RESEARCH_URL, STATUS_NEEDS_REVIEW,
+                        "TravelResearch failed: " + e.getMessage() + " (using fallback research)", fallback);
+                return fallback;
+            }
+        }
+
+        private ExperienceSections runExperience(String research, StepListener listener) throws IOException {
+            emit(listener, AGENT_TRAVEL_EXPERIENCE_BRIEF, EXPERIENCE_URL, STATUS_DISCOVERING, FETCHING_AGENT_CARD_PREFIX + EXPERIENCE_URL, "");
+            String compactResearch = compactResearchForExperience(research);
+            try {
+                var experienceAgent = AgenticServices
+                        .a2aBuilder(EXPERIENCE_URL, TravelExperience.class)
+                        .inputKeys("research")
+                        .outputKey("experience")
+                        .build();
+                emit(listener, AGENT_TRAVEL_EXPERIENCE_BRIEF, EXPERIENCE_URL, STATUS_RUNNING, "Creating experience brief...", "");
+                String experience = experienceAgent.planExperience(compactResearch);
+                if (experience == null || experience.isBlank()) {
+                    experience = buildFallbackExperience(compactResearch);
+                }
+                return emitExperienceSections(listener, parseExperienceSections(experience));
+            } catch (RuntimeException e) {
+                ExperienceSections fallbackSections = parseExperienceSections(buildFallbackExperience(compactResearch));
+                emit(listener, AGENT_TRAVEL_EXPERIENCE_BRIEF, EXPERIENCE_URL, STATUS_NEEDS_REVIEW,
+                        "TravelExperience failed: " + e.getMessage() + " (using fallback brief)", fallbackSections.brief());
+                emit(listener, AGENT_TRAVEL_EXPERIENCE_EVENTS, EXPERIENCE_URL, STATUS_NEEDS_REVIEW,
+                        "TravelExperience failed before events (using fallback events)", fallbackSections.events());
+                emit(listener, AGENT_TRAVEL_EXPERIENCE_ITINERARY, EXPERIENCE_URL, STATUS_NEEDS_REVIEW,
+                        "TravelExperience failed before itinerary (using fallback itinerary)", fallbackSections.itinerary());
+                return fallbackSections;
+            }
+        }
+
+        private String runGuardian(String experience, StepListener listener) throws IOException {
+            emit(listener, AGENT_TRAVEL_GUARDIAN, GUARDIAN_URL, STATUS_DISCOVERING, FETCHING_AGENT_CARD_PREFIX + GUARDIAN_URL, "");
+            try {
+                var guardianAgent = AgenticServices
+                        .a2aBuilder(GUARDIAN_URL, TravelGuardian.class)
+                        .inputKeys("experience")
+                        .outputKey("result")
+                        .build();
+                emit(listener, AGENT_TRAVEL_GUARDIAN, GUARDIAN_URL, STATUS_RUNNING, "Validating budget and feasibility...", "");
+                String guardian = guardianAgent.validatePlan(experience);
+                if (guardian == null || guardian.isBlank()) {
+                    guardian = buildFallbackGuardian();
+                }
+                emit(listener, AGENT_TRAVEL_GUARDIAN, GUARDIAN_URL, STATUS_DONE, guardian, guardian);
+                return guardian;
+            } catch (RuntimeException e) {
+                String fallback = buildFallbackGuardian();
+                emit(listener, AGENT_TRAVEL_GUARDIAN, GUARDIAN_URL, STATUS_NEEDS_REVIEW,
+                        "TravelGuardian failed: " + e.getMessage() + " (using fallback guardian)", fallback);
+                return fallback;
+            }
+        }
+
+        private ExperienceSections emitExperienceSections(StepListener listener, ExperienceSections sections) throws IOException {
+            emit(listener, AGENT_TRAVEL_EXPERIENCE_BRIEF, EXPERIENCE_URL, statusForSection(sections.brief()),
+                    messageForSection("Brief section missing", sections.brief()), sections.brief());
+            emit(listener, AGENT_TRAVEL_EXPERIENCE_EVENTS, EXPERIENCE_URL, statusForSection(sections.events()),
+                    messageForSection("Events section missing", sections.events()), sections.events());
+            emit(listener, AGENT_TRAVEL_EXPERIENCE_ITINERARY, EXPERIENCE_URL, statusForSection(sections.itinerary()),
+                    messageForSection("Itinerary section missing", sections.itinerary()), sections.itinerary());
+            return sections;
+        }
+
+        private String toExperiencePayload(ExperienceSections sections) {
+            return """
+                    [BRIEF]
+                    %s
+
+                    [EVENTS]
+                    %s
+
+                    [ITINERARY]
+                    %s
+                    """.formatted(sections.brief(), sections.events(), sections.itinerary());
+        }
+
+        private String statusForSection(String sectionText) {
+            return sectionText.isBlank() ? STATUS_NEEDS_REVIEW : STATUS_DONE;
+        }
+
+        private String messageForSection(String emptyMessage, String value) {
+            return value.isBlank() ? emptyMessage : value;
+        }
+
+        private void emit(StepListener listener, String agent, String endpoint, String status, String message, String response) throws IOException {
+            if (listener != null) {
+                listener.onStep(new StepEvent(agent, endpoint, status, message, response));
+            }
+        }
+
+        private ExperienceSections parseExperienceSections(String fullText) {
+            Map<String, String> sections = new HashMap<>();
+            String current = null;
+            StringBuilder buffer = new StringBuilder();
+            for (String line : fullText.split("\n")) {
+                String normalized = line.trim();
+                if (normalized.equals("[BRIEF]") || normalized.equals("[EVENTS]") || normalized.equals("[ITINERARY]")) {
+                    if (current != null) {
+                        sections.put(current, buffer.toString().trim());
+                    }
+                    current = normalized;
+                    buffer = new StringBuilder();
+                } else {
+                    if (!buffer.isEmpty()) {
+                        buffer.append('\n');
+                    }
+                    buffer.append(line);
+                }
+            }
+            if (current != null) {
+                sections.put(current, buffer.toString().trim());
+            }
+            String brief = sections.getOrDefault("[BRIEF]", "");
+            String events = sections.getOrDefault("[EVENTS]", "");
+            String itinerary = sections.getOrDefault("[ITINERARY]", "");
+            return new ExperienceSections(brief, events, itinerary);
+        }
+
+        private String compactResearchForExperience(String research) {
+            String text = research == null ? "" : research.trim();
+            if (text.length() <= RESEARCH_COMPACT_LIMIT) {
+                return text;
+            }
+            String requirements = extractSection(text, "Requirements:", "Flights:");
+            String flights = extractSection(text, "Flights:", "Hotels:");
+            String hotels = extractSection(text, "Hotels:", null);
+            return """
+                    Requirements:
+                    %s
+
+                    Flights (compact):
+                    %s
+
+                    Hotels (compact):
+                    %s
+                    """.formatted(clip(requirements, 800), clip(flights, 900), clip(hotels, 700));
+        }
+
+        private String extractSection(String text, String startMarker, String endMarker) {
+            int start = text.indexOf(startMarker);
+            if (start < 0) {
+                return "";
+            }
+            start += startMarker.length();
+            int end = endMarker == null ? text.length() : text.indexOf(endMarker, start);
+            if (end < 0) {
+                end = text.length();
+            }
+            return text.substring(start, end).trim();
+        }
+
+        private String clip(String value, int max) {
+            if (value == null) {
+                return "";
+            }
+            if (value.length() <= max) {
+                return value;
+            }
+            return value.substring(0, max) + "\n...[truncated for A2A payload]";
+        }
+
+        private String buildFallbackExperience(String compactResearch) {
+            String destination = "your destination";
+            for (String line : compactResearch.split("\n")) {
+                String normalized = line.trim();
+                if (normalized.toLowerCase().startsWith("- destination:")) {
+                    destination = normalized.substring(normalized.indexOf(':') + 1).trim();
+                    break;
+                }
+            }
+            return """
+                    [BRIEF]
+                    Stay around central, transit-connected neighborhoods in %s to minimize travel time between conference and evening activities.
+                    Focus on walkability, safe late-evening return routes, and clustered venues.
+
+                    [EVENTS]
+                    1) Food event: choose a curated food hall or chef tasting menu near the conference district.
+                    2) Live music: reserve one evening at a jazz/live venue within 20–30 min transit.
+                    3) Cinema: pick one late screening in a major city-center cinema to keep logistics simple.
+
+                    [ITINERARY]
+                    Day 1: arrival + hotel check-in + short local dinner.
+                    Day 2: conference blocks + food event in evening.
+                    Day 3: conference blocks + live music evening.
+                    Day 4: morning wrap-up + cinema or free block + departure prep.
+                    """.formatted(destination);
+        }
+
+        private String buildFallbackGuardian() {
+            return """
+                    NEEDS REVIEW
+                    Guardian response was empty. Keep current plan but manually verify final costs before booking.
+                    Suggested action: confirm flight + hotel totals and cap optional evening activities if budget exceeds target.
+                    """;
+        }
+
+        private String buildFallbackResearch(String userRequest) {
+            String destination = "New York";
+            String lower = userRequest == null ? "" : userRequest.toLowerCase();
+            if (lower.contains("london")) {
+                destination = "London";
+            }
+            if (lower.contains("paris")) {
+                destination = "Paris";
+            }
+            if (lower.contains("berlin")) {
+                destination = "Berlin";
+            }
+            if (lower.contains("tokyo")) {
+                destination = "Tokyo";
+            }
+            return """
+                    Requirements:
+                    - Destination: %s
+                    - Budget: use requested budget
+                    - Trip Length: use requested number of days
+                    - Month: use requested month
+                    - Special Preferences: food event, live music, cinema when requested
+
+                    Flights:
+                    Fallback set due model timeout. Use 3 options from Amsterdam with one direct preferred route.
+
+                    Hotels:
+                    Fallback set due model timeout. Use 3 city-center options with clear EUR nightly prices.
+                    """.formatted(destination);
+        }
+    }
+
+    interface StepListener {
+        void onStep(StepEvent event) throws IOException;
+    }
+
+    static class StepEvent {
+        final String agent;
+        final String endpoint;
+        final String status;
+        final String message;
+        final String response;
+
+        StepEvent(String agent, String endpoint, String status, String message, String response) {
+            this.agent = agent;
+            this.endpoint = endpoint;
+            this.status = status;
+            this.message = message;
+            this.response = response;
+        }
+
+        String toJson() {
+            return "{"
+                    + "\"agent\":\"" + escapeJson(agent) + "\","
+                    + "\"endpoint\":\"" + escapeJson(endpoint) + "\","
+                    + "\"status\":\"" + escapeJson(status) + "\","
+                    + "\"message\":\"" + escapeJson(message) + "\","
+                    + "\"response\":\"" + escapeJson(response) + "\""
+                    + "}";
+        }
+    }
+
+    static class TravelPlanResult {
+        final String request;
+        final String research;
+        final String experienceBrief;
+        final String experienceEvents;
+        final String experienceItinerary;
+        final String guardian;
+
+        TravelPlanResult(String request, String research, String experienceBrief, String experienceEvents, String experienceItinerary, String guardian) {
+            this.request = request;
+            this.research = research;
+            this.experienceBrief = experienceBrief;
+            this.experienceEvents = experienceEvents;
+            this.experienceItinerary = experienceItinerary;
+            this.guardian = guardian;
+        }
+
+        String toJson() {
+            return "{"
+                    + "\"request\":\"" + escapeJson(request) + "\","
+                    + "\"research\":\"" + escapeJson(research) + "\","
+                    + "\"experienceBrief\":\"" + escapeJson(experienceBrief) + "\","
+                    + "\"experienceEvents\":\"" + escapeJson(experienceEvents) + "\","
+                    + "\"experienceItinerary\":\"" + escapeJson(experienceItinerary) + "\","
+                    + "\"guardian\":\"" + escapeJson(guardian) + "\""
+                    + "}";
+        }
+    }
+
+    record ExperienceSections(String brief, String events, String itinerary) {
+    }
+
+    interface TravelResearch {
+        @Agent
+        String researchTrip(@V("request") String request);
+    }
+
+    interface TravelExperience {
+        @Agent
+        String planExperience(@V("research") String research);
+    }
+
+    interface TravelGuardian {
+        @Agent
+        String validatePlan(@V("experience") String experience);
+    }
+
+    private static String escapeJson(String input) {
+        if (input == null) {
+            return "";
+        }
+        return input
+                .replace("\\", "\\\\")
+                .replace("\"", "\\\"")
+                .replace("\n", "\\n")
+                .replace("\r", "\\r")
+                .replace("\t", "\\t");
+    }
+}

@@ -6,7 +6,6 @@ import io.a2a.spec.AgentCard;
 import io.a2a.spec.AgentSkill;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.enterprise.inject.Produces;
-import jakarta.inject.Inject;
 import java.util.Collections;
 import java.util.List;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
@@ -14,9 +13,11 @@ import org.eclipse.microprofile.config.inject.ConfigProperty;
 @ApplicationScoped
 public final class TravelResearchAgentCardProducer {
 
-    @Inject
-    @ConfigProperty(name = "quarkus.http.port")
-    private int httpPort;
+    private final int httpPort;
+
+    public TravelResearchAgentCardProducer(@ConfigProperty(name = "quarkus.http.port") int httpPort) {
+        this.httpPort = httpPort;
+    }
 
     @Produces
     @PublicAgentCard

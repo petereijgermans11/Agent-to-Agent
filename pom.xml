@@ -13,9 +13,7 @@
     <description>Parent POM for A2A project modules</description>
 
     <modules>
-        <module>ironram</module>
-        <module>bruce-baaner</module>
-        <module>baavenger</module>
+        <module>orchestrator</module>
         <module>travel-research</module>
         <module>travel-experience</module>
         <module>travel-guardian</module>
