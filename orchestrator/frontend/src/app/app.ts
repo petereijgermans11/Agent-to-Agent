@@ -25,7 +25,10 @@ export class App implements OnDestroy {
     { name: 'TravelExperience:events', endpoint: 'http://localhost:8083', avatar: '🎭', role: 'Experience Curator' },
     { name: 'TravelExperience:itinerary', endpoint: 'http://localhost:8083', avatar: '📅', role: 'Experience Curator' },
     { name: 'TravelGuardian', endpoint: 'http://localhost:8084', avatar: '🛡️', role: 'Budget Guardian' },
-    { name: 'TravelNegotiation', endpoint: 'http://localhost:8083', avatar: '🤝', role: 'Guardian ↔ Curator' },
+    { name: 'TravelNegotiation', endpoint: 'http://localhost:8083', avatar: '🤝', role: 'Negotiation' },
+    { name: 'TravelNegotiation:guardian', endpoint: 'http://localhost:8084', avatar: '🛡️', role: 'Guardian asks' },
+    { name: 'TravelNegotiation:curator', endpoint: 'http://localhost:8083', avatar: '🎭', role: 'Curator replies' },
+    { name: 'TravelNegotiation:approved', endpoint: 'http://localhost:8084', avatar: '✅', role: 'Agreement' },
   ];
 
   request = 'Plan a 4-day New York conference trip in September, budget 1900 EUR, with a food event and live music evening and cinema.';

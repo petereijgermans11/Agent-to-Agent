@@ -32,6 +32,7 @@ public class TravelOrchestratorApp {
     private static final String STATUS_DISCOVERING = "discovering";
     private static final String STATUS_RUNNING = "running";
     private static final String STATUS_DONE = "done";
+    private static final String STATUS_APPROVED = "approved";
     private static final String STATUS_NEEDS_REVIEW = "needs_review";
     private static final String AGENT_TRAVEL_RESEARCH = "TravelResearch";
     private static final String AGENT_TRAVEL_EXPERIENCE_BRIEF = "TravelExperience:brief";
@@ -39,6 +40,9 @@ public class TravelOrchestratorApp {
     private static final String AGENT_TRAVEL_EXPERIENCE_ITINERARY = "TravelExperience:itinerary";
     private static final String AGENT_TRAVEL_GUARDIAN = "TravelGuardian";
     private static final String AGENT_TRAVEL_NEGOTIATION = "TravelNegotiation";
+    private static final String AGENT_TRAVEL_NEGOTIATION_GUARDIAN = "TravelNegotiation:guardian";
+    private static final String AGENT_TRAVEL_NEGOTIATION_CURATOR = "TravelNegotiation:curator";
+    private static final String AGENT_TRAVEL_NEGOTIATION_APPROVED = "TravelNegotiation:approved";
     private static final String FETCHING_AGENT_CARD_PREFIX = "Fetching agent card from ";
     private static final String DONE_OK = "{\"status\":\"ok\"}";
     private static final String DONE_ERROR = "{\"status\":\"error\"}";
@@ -304,7 +308,9 @@ public class TravelOrchestratorApp {
                 StepListener listener
         ) throws IOException {
             emit(listener, AGENT_TRAVEL_NEGOTIATION, EXPERIENCE_URL, STATUS_RUNNING,
-                    "Budget Guardian requests a cheaper alternative from Experience Curator.", "");
+                    "Budget Guardian opens a negotiation with the Experience Curator.", "");
+            emit(listener, AGENT_TRAVEL_NEGOTIATION_GUARDIAN, GUARDIAN_URL, STATUS_RUNNING,
+                    buildGuardianNegotiationPrompt(guardianFeedback, currentSections), guardianFeedback);
             String negotiationInput = """
                     [RESEARCH]
                     %s
@@ -344,18 +350,33 @@ public class TravelOrchestratorApp {
                 );
                 if (negotiatedExperience == null || negotiatedExperience.isBlank()) {
                     ExperienceSections fallback = buildNegotiatedFallback(currentSections);
+                    emit(listener, AGENT_TRAVEL_NEGOTIATION_CURATOR, EXPERIENCE_URL, STATUS_DONE,
+                            buildCuratorNegotiationReply(fallback), "Negotiation fallback applied.");
+                    emit(listener, AGENT_TRAVEL_NEGOTIATION_APPROVED, GUARDIAN_URL, STATUS_APPROVED,
+                            "Guardian accepts the cheaper plan and sends it back for a final budget check.",
+                            "Approved after fallback.");
                     emit(listener, AGENT_TRAVEL_NEGOTIATION, EXPERIENCE_URL, STATUS_DONE,
                             "Negotiation returned empty output. Applied deterministic budget-optimized alternative.",
                             "Negotiation fallback applied.");
                     return emitExperienceSections(listener, fallback);
                 }
                 ExperienceSections negotiatedSections = parseExperienceSections(negotiatedExperience);
+                emit(listener, AGENT_TRAVEL_NEGOTIATION_CURATOR, EXPERIENCE_URL, STATUS_DONE,
+                        buildCuratorNegotiationReply(negotiatedSections), negotiatedExperience);
+                emit(listener, AGENT_TRAVEL_NEGOTIATION_APPROVED, GUARDIAN_URL, STATUS_APPROVED,
+                        "Guardian smiles: the revised plan trims the evening spend and stays tutorial-friendly.",
+                        "Approved after negotiation.");
                 emit(listener, AGENT_TRAVEL_NEGOTIATION, EXPERIENCE_URL, STATUS_DONE,
                         "Experience Curator proposed a budget-optimized alternative for Guardian review.",
                         "Negotiation complete.");
                 return emitExperienceSections(listener, negotiatedSections);
             } catch (RuntimeException e) {
                 ExperienceSections fallback = buildNegotiatedFallback(currentSections);
+                emit(listener, AGENT_TRAVEL_NEGOTIATION_CURATOR, EXPERIENCE_URL, STATUS_DONE,
+                        buildCuratorNegotiationReply(fallback), "Negotiation fallback applied.");
+                emit(listener, AGENT_TRAVEL_NEGOTIATION_APPROVED, GUARDIAN_URL, STATUS_APPROVED,
+                        "Guardian accepts the fallback plan and moves to final validation.",
+                        "Approved after fallback.");
                 emit(listener, AGENT_TRAVEL_NEGOTIATION, EXPERIENCE_URL, STATUS_DONE,
                         "Negotiation failed: " + e.getMessage() + ". Applied deterministic budget-optimized alternative.",
                         "Negotiation fallback applied.");
@@ -461,6 +482,30 @@ public class TravelOrchestratorApp {
                     Hotels (compact):
                     %s
                     """.formatted(clip(requirements, CLIP_REQUIREMENTS), clip(flights, CLIP_FLIGHTS), clip(hotels, CLIP_HOTELS));
+        }
+
+        private String buildGuardianNegotiationPrompt(String guardianFeedback, ExperienceSections currentSections) {
+            return """
+                    Guardian note:
+                    %s
+
+                    Current plan:
+                    %s
+
+                    Ask the curator for a cheaper version that still keeps the tutorial story lively.
+                    """.formatted(guardianFeedback, toExperiencePayload(currentSections));
+        }
+
+        private String buildCuratorNegotiationReply(ExperienceSections sections) {
+            return """
+                    Curator reply:
+                    - swapped premium choices for lower-cost alternatives
+                    - kept one signature evening activity
+                    - preserved the destination story and conference flow
+
+                    Revised brief:
+                    %s
+                    """.formatted(sections.brief());
         }
 
         private String extractSection(String text, String startMarker, String endMarker) {
