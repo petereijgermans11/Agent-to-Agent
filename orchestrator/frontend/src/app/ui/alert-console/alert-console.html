@@ -1,0 +1,35 @@
+<div class="panel">
+  <h3>Incoming alert</h3>
+
+  <div class="scenarios">
+    @for (scenario of scenarios(); track scenario.id) {
+      <button
+        type="button"
+        class="scenario"
+        [class.active]="activeScenarioId() === scenario.id"
+        [disabled]="running()"
+        (click)="scenarioSelected.emit(scenario)"
+      >
+        <span class="scenario-label">{{ scenario.label }}</span>
+        <span class="scenario-hint">{{ scenario.hint }}</span>
+      </button>
+    }
+  </div>
+
+  <textarea
+    aria-label="Alert payload"
+    [value]="alert()"
+    [disabled]="running()"
+    (input)="onAlertInput($event)"
+  ></textarea>
+
+  <button type="button" class="primary" [disabled]="running()" (click)="runRequested.emit()">
+    {{ running() ? '⏳ War room in session...' : '▶ Page the agents' }}
+  </button>
+
+  @if (running()) {
+    <div class="status-live" aria-live="polite" aria-atomic="true">
+      Processing: {{ lastActor() ?? 'initializing...' }}
+    </div>
+  }
+</div>

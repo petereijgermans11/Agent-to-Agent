@@ -1,0 +1,8 @@
+<div class="incident-banner" [class.live]="live()">
+  <span class="siren">🚨</span>
+  <div class="banner-text">
+    <strong>{{ live() ? 'INCIDENT ACTIVE' : 'WAR ROOM STANDBY' }}</strong>
+    <span>{{ live() ? 'Agents coordinating live over A2A' : 'Pick a scenario and open the bridge' }}</span>
+  </div>
+  <span class="timer" aria-live="off">⏱ {{ elapsedLabel() }}</span>
+</div>

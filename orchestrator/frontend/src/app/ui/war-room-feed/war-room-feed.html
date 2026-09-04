@@ -1,0 +1,23 @@
+<div class="panel mt">
+  <h3>Live war room feed</h3>
+  <div class="conversation" role="log" aria-live="polite" aria-label="Agent responses">
+    @for (message of messages(); track message.actor) {
+      <div class="msg" [class]="'msg ' + message.status">
+        <div class="agent-name">
+          {{ message.label }}
+          @if (message.endpoint) {
+            <span class="endpoint">• {{ message.endpoint }}</span>
+          }
+          <span class="status-badge" [class]="'status-badge ' + message.status">{{ message.status }}</span>
+        </div>
+        <p class="body">{{ message.body }}</p>
+      </div>
+    } @empty {
+      @if (running()) {
+        <div class="msg placeholder">
+          <p class="body">Waiting for agent responses...</p>
+        </div>
+      }
+    }
+  </div>
+</div>

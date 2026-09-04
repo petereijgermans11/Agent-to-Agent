@@ -10,30 +10,40 @@
     <packaging>pom</packaging>
 
     <name>A2A Parent</name>
-    <description>Parent POM for A2A project modules</description>
+    <description>Parent POM for the Incident War Room A2A modules</description>
 
     <modules>
+        <module>incident-a2a-support</module>
+        <module>incident-triage</module>
+        <module>incident-fix</module>
+        <module>incident-comms</module>
+        <module>incident-senior</module>
         <module>orchestrator</module>
-        <module>travel-research</module>
-        <module>travel-experience</module>
-        <module>travel-guardian</module>
     </modules>
 
     <properties>
-        <compiler-plugin.version>3.14.0</compiler-plugin.version>
         <maven.compiler.release>25</maven.compiler.release>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
-        <quarkus.platform.artifact-id>quarkus-bom</quarkus.platform.artifact-id>
+
         <quarkus.platform.group-id>io.quarkus.platform</quarkus.platform.group-id>
+        <quarkus.platform.artifact-id>quarkus-bom</quarkus.platform.artifact-id>
         <quarkus.platform.version>3.30.2</quarkus.platform.version>
-        <skipITs>true</skipITs>
-        <surefire-plugin.version>3.5.4</surefire-plugin.version>
+
+        <!-- Not managed by the Quarkus platform BOM, so pinned explicitly. -->
         <io.a2a.sdk.version>0.3.3.Final</io.a2a.sdk.version>
-        <jakarta.enterprise.cdi-api.version>4.1.0</jakarta.enterprise.cdi-api.version>
-        <langchain4j.version>1.9.1</langchain4j.version>
         <langchain4j.agentic.version>1.9.1-beta17</langchain4j.agentic.version>
-        <quarkus.langchain4j.version>1.4.2</quarkus.langchain4j.version>
+        <!-- Core version langchain4j-agentic is compiled against; see orchestrator/pom.xml. -->
+        <langchain4j.agentic.core.version>1.9.1</langchain4j.agentic.core.version>
+
+        <compiler-plugin.version>3.14.0</compiler-plugin.version>
+        <surefire-plugin.version>3.5.4</surefire-plugin.version>
+        <jandex-plugin.version>3.6.0</jandex-plugin.version>
+        <assertj.version>3.27.6</assertj.version>
+
+        <skipITs>true</skipITs>
+        <!-- Quarkus/Vert.x thread-local reset needs this on Java 24+. -->
+        <surefire.argLine>--add-opens java.base/java.lang=ALL-UNNAMED --enable-native-access=ALL-UNNAMED -XX:+EnableDynamicAgentLoading</surefire.argLine>
     </properties>
 
     <dependencyManagement>
@@ -52,15 +62,17 @@
                 <type>pom</type>
                 <scope>import</scope>
             </dependency>
+
+            <dependency>
+                <groupId>nl.petereijgermans</groupId>
+                <artifactId>incident-a2a-support</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+
             <dependency>
                 <groupId>io.github.a2asdk</groupId>
                 <artifactId>a2a-java-sdk-reference-jsonrpc</artifactId>
                 <version>${io.a2a.sdk.version}</version>
-            </dependency>
-            <dependency>
-                <groupId>jakarta.enterprise</groupId>
-                <artifactId>jakarta.enterprise.cdi-api</artifactId>
-                <version>${jakarta.enterprise.cdi-api.version}</version>
             </dependency>
             <dependency>
                 <groupId>dev.langchain4j</groupId>
@@ -69,41 +81,30 @@
             </dependency>
             <dependency>
                 <groupId>dev.langchain4j</groupId>
-                <artifactId>langchain4j</artifactId>
-                <version>${langchain4j.version}</version>
-            </dependency>
-            <dependency>
-                <groupId>dev.langchain4j</groupId>
-                <artifactId>langchain4j-core</artifactId>
-                <version>${langchain4j.version}</version>
-            </dependency>
-            <dependency>
-                <groupId>dev.langchain4j</groupId>
-                <artifactId>langchain4j-http-client</artifactId>
-                <version>${langchain4j.version}</version>
-            </dependency>
-            <dependency>
-                <groupId>dev.langchain4j</groupId>
-                <artifactId>langchain4j-http-client-jdk</artifactId>
-                <version>${langchain4j.version}</version>
-            </dependency>
-            <dependency>
-                <groupId>dev.langchain4j</groupId>
-                <artifactId>langchain4j-ollama</artifactId>
-                <version>${langchain4j.version}</version>
-            </dependency>
-            <dependency>
-                <groupId>dev.langchain4j</groupId>
                 <artifactId>langchain4j-agentic-a2a</artifactId>
                 <version>${langchain4j.agentic.version}</version>
             </dependency>
             <dependency>
-                <groupId>io.quarkiverse.langchain4j</groupId>
-                <artifactId>quarkus-langchain4j-openai</artifactId>
-                <version>${quarkus.langchain4j.version}</version>
+                <groupId>org.assertj</groupId>
+                <artifactId>assertj-core</artifactId>
+                <version>${assertj.version}</version>
+                <scope>test</scope>
             </dependency>
         </dependencies>
     </dependencyManagement>
+
+    <dependencies>
+        <dependency>
+            <groupId>org.junit.jupiter</groupId>
+            <artifactId>junit-jupiter</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.assertj</groupId>
+            <artifactId>assertj-core</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
 
     <build>
         <pluginManagement>
@@ -125,6 +126,19 @@
                     </executions>
                 </plugin>
                 <plugin>
+                    <groupId>io.smallrye</groupId>
+                    <artifactId>jandex-maven-plugin</artifactId>
+                    <version>${jandex-plugin.version}</version>
+                    <executions>
+                        <execution>
+                            <id>make-index</id>
+                            <goals>
+                                <goal>jandex</goal>
+                            </goals>
+                        </execution>
+                    </executions>
+                </plugin>
+                <plugin>
                     <artifactId>maven-compiler-plugin</artifactId>
                     <version>${compiler-plugin.version}</version>
                     <configuration>
@@ -135,6 +149,7 @@
                     <artifactId>maven-surefire-plugin</artifactId>
                     <version>${surefire-plugin.version}</version>
                     <configuration>
+                        <argLine>${surefire.argLine}</argLine>
                         <systemPropertyVariables>
                             <java.util.logging.manager>org.jboss.logmanager.LogManager</java.util.logging.manager>
                             <maven.home>${maven.home}</maven.home>
@@ -153,6 +168,7 @@
                         </execution>
                     </executions>
                     <configuration>
+                        <argLine>${surefire.argLine}</argLine>
                         <systemPropertyVariables>
                             <native.image.path>${project.build.directory}/${project.build.finalName}-runner</native.image.path>
                             <java.util.logging.manager>org.jboss.logmanager.LogManager</java.util.logging.manager>
@@ -162,6 +178,14 @@
                 </plugin>
             </plugins>
         </pluginManagement>
+        <plugins>
+            <plugin>
+                <artifactId>maven-compiler-plugin</artifactId>
+            </plugin>
+            <plugin>
+                <artifactId>maven-surefire-plugin</artifactId>
+            </plugin>
+        </plugins>
     </build>
 
     <profiles>

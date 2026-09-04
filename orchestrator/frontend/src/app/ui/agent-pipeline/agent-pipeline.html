@@ -1,0 +1,17 @@
+<div class="panel">
+  <h3>Agent pipeline</h3>
+  <p class="pipeline-status" aria-live="polite">
+    {{ running() ? 'Live execution in progress' : 'Ready to run' }}
+  </p>
+  <div class="pipeline">
+    @for (agent of agents(); track agent.actor) {
+      <span
+        class="chip"
+        [class]="'chip ' + statusOf(agent)"
+        [attr.aria-label]="agent.avatar + ' ' + agent.role + ' - ' + statusOf(agent)"
+      >
+        {{ agent.avatar }} {{ agent.role }} · {{ portOf(agent) }}
+      </span>
+    }
+  </div>
+</div>

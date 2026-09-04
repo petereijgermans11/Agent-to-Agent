@@ -1,0 +1,37 @@
+<div class="panel mt">
+  <h3>🏁 Incident report</h3>
+
+  <div class="decision-strip" [class]="'decision-strip ' + decisionClass()">
+    <span class="decision-label">Decision</span>
+    <span class="decision-value">{{ report().decision }}</span>
+    <span class="decision-reason">{{ report().decisionReason }}</span>
+  </div>
+
+  <div class="result-grid">
+    <div class="result-card">
+      <h4>🕵️ Triage analysis</h4>
+      <p>{{ report().triageAnalysis }}</p>
+    </div>
+    <div class="result-card">
+      <h4>
+        🎯 Root cause
+        @if (report().escalated) {
+          <span class="escalation-tag">escalated to senior</span>
+        }
+      </h4>
+      <p>{{ report().rootCause }}</p>
+    </div>
+    <div class="result-card wide">
+      <h4>🔧 Remediation options</h4>
+      <p>{{ report().remediationOptions }}</p>
+    </div>
+    <div class="result-card wide">
+      <h4>📰 Status page</h4>
+      <p>{{ report().statusPage }}</p>
+    </div>
+    <div class="result-card wide">
+      <h4>🧾 Action log</h4>
+      <p>{{ report().actionLog }}</p>
+    </div>
+  </div>
+</div>

@@ -1,3 +1,22 @@
+# IDE
 .idea/
+*.iml
+.vscode/
+
+# Maven
+target/
 **/target/
+
+# Node / Angular
+node_modules/
+.angular/
+dist/
+
+# Generated frontend bundle, produced by `npm run build`
+orchestrator/src/main/resources/META-INF/resources/
+
+# Unpacked jar leftovers
+/META-INF/
+
+# OS
 .DS_Store
