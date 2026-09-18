@@ -58,6 +58,58 @@ Two built-in scenarios in the UI:
 
 - **🔥 Connection pool exhausted** — known pattern, Triage resolves it alone.
 - **🔓 Customers see each other's data** — unknown pattern (cross-customer cache leak), escalates to the Senior engineer.
+---
+
+## the overall flow
+
+
+```text
+                         ┌─────────────────┐
+                         │    Angular UI   │
+                         └────────┬────────┘
+                                  │ SSE
+                                  ▼
+                    ┌─────────────────────────┐
+                    │ IncidentStreamResource  │
+                    └────────────┬────────────┘
+                                 │
+                                 ▼
+                    ┌─────────────────────────┐
+                    │   WarRoomOrchestrator   │
+                    └────────────┬────────────┘
+                                 │
+             ┌───────────────────┼───────────────────┐
+             │                   │                   │
+             ▼                   ▼                   ▼
+        TriageStage        EscalationStage      RemediationStage
+             │                   │                   │
+        TriagePort         SeniorPort          RemediationPort
+             │                   │                   │
+        A2A Adapter         A2A Adapter          A2A Adapter
+             │                   │                   │
+             ▼                   ▼                   ▼
+        Triage Agent        Senior Agent          Fix Agent
+             │                   │                   │
+             └───────────┬───────┴───────────────────┘
+                         │
+                         ▼
+                  NegotiationStage
+                    /          \
+                   ▼            ▼
+              Fix Agent     Comms Agent
+                   \            /
+                    ▼          ▼
+                      Decision
+                         │
+                         ▼
+                  StatusPageStage
+                         │
+                         ▼
+                    Comms Agent
+                         │
+                         ▼
+                     RESOLVED
+```
 
 ## UI
 
