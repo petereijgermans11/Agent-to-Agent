@@ -113,7 +113,7 @@ Two built-in scenarios in the UI:
 
 ## UI
 
-Angular 21 in `orchestrator/frontend`, built straight into
+Angular 22 in `orchestrator/frontend`, built straight into
 `orchestrator/src/main/resources/META-INF/resources` so Quarkus serves it.
 
 - `src/app/core/` — `WarRoomStore` (signal-based single source of truth),
@@ -128,7 +128,7 @@ Angular 21 in `orchestrator/frontend`, built straight into
 
 - Java 25 (`JAVA_HOME` must point at a JDK 25)
 - Ollama
-- Node.js `>= 22.12.0`
+- Node.js `^22.22.3 || ^24.15.0 || ^26.0.0` (Angular 22)
 
 Maven itself is not required — use the bundled wrapper `./mvnw`.
 
