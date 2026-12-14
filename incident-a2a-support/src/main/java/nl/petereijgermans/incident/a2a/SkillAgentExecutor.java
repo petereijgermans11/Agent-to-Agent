@@ -1,14 +1,13 @@
 package nl.petereijgermans.incident.a2a;
 
-import io.a2a.server.agentexecution.AgentExecutor;
-import io.a2a.server.agentexecution.RequestContext;
-import io.a2a.server.events.EventQueue;
-import io.a2a.server.tasks.TaskUpdater;
-import io.a2a.spec.JSONRPCError;
-import io.a2a.spec.Task;
-import io.a2a.spec.TaskNotCancelableError;
 import io.quarkus.arc.Arc;
 import io.quarkus.arc.ManagedContext;
+import org.a2aproject.sdk.server.agentexecution.AgentExecutor;
+import org.a2aproject.sdk.server.agentexecution.RequestContext;
+import org.a2aproject.sdk.server.tasks.AgentEmitter;
+import org.a2aproject.sdk.spec.A2AError;
+import org.a2aproject.sdk.spec.Task;
+import org.a2aproject.sdk.spec.TaskNotCancelableError;
 
 /// Base [AgentExecutor] that removes the task lifecycle boilerplate every incident
 /// agent would otherwise repeat.
@@ -19,19 +18,18 @@ import io.quarkus.arc.ManagedContext;
 public abstract class SkillAgentExecutor implements AgentExecutor {
 
     @Override
-    public final void execute(RequestContext context, EventQueue eventQueue) throws JSONRPCError {
-        TaskUpdater updater = new TaskUpdater(context, eventQueue);
+    public final void execute(RequestContext context, AgentEmitter emitter) throws A2AError {
         if (context.getTask() == null) {
-            updater.submit();
+            emitter.submit();
         }
-        updater.startWork();
+        emitter.startWork();
 
         try {
             String response = respondInRequestContext(A2aMessages.textOf(context.getMessage()));
-            updater.addArtifact(A2aMessages.textParts(response));
-            updater.complete();
+            emitter.addArtifact(A2aMessages.textParts(response));
+            emitter.complete();
         } catch (RuntimeException e) {
-            updater.fail(updater.newAgentMessage(
+            emitter.fail(emitter.newAgentMessage(
                     A2aMessages.textParts(agentName() + " failed: " + e.getMessage()), null));
         }
     }
@@ -53,12 +51,12 @@ public abstract class SkillAgentExecutor implements AgentExecutor {
     }
 
     @Override
-    public final void cancel(RequestContext context, EventQueue eventQueue) throws JSONRPCError {
+    public final void cancel(RequestContext context, AgentEmitter emitter) throws A2AError {
         Task task = context.getTask();
-        if (task == null || task.getStatus().state().isFinal()) {
+        if (task == null || task.status().state().isFinal()) {
             throw new TaskNotCancelableError();
         }
-        new TaskUpdater(context, eventQueue).cancel();
+        emitter.cancel();
     }
 
     /// Runs the skill for the given inbound text payload.

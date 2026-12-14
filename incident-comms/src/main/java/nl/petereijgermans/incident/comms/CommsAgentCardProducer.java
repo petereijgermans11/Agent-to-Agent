@@ -1,7 +1,7 @@
 package nl.petereijgermans.incident.comms;
 
-import io.a2a.server.PublicAgentCard;
-import io.a2a.spec.AgentCard;
+import org.a2aproject.sdk.server.PublicAgentCard;
+import org.a2aproject.sdk.spec.AgentCard;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.enterprise.inject.Produces;
 import java.util.List;

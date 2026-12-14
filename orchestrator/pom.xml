@@ -14,27 +14,6 @@
     <name>Incident War Room Orchestrator</name>
     <description>Quarkus service that drives the A2A incident war room and serves the Angular front end</description>
 
-    <dependencyManagement>
-        <dependencies>
-            <!--
-              The Quarkus BOM pins langchain4j to ${langchain4j.core.version}, but
-              langchain4j-agentic ${langchain4j.agentic.version} compiles against a newer core
-              (ServiceOutputParser#parseText changed signature). This module does not use the
-              Quarkus LangChain4j extensions, so it can safely run on the newer core.
-            -->
-            <dependency>
-                <groupId>dev.langchain4j</groupId>
-                <artifactId>langchain4j</artifactId>
-                <version>${langchain4j.agentic.core.version}</version>
-            </dependency>
-            <dependency>
-                <groupId>dev.langchain4j</groupId>
-                <artifactId>langchain4j-core</artifactId>
-                <version>${langchain4j.agentic.core.version}</version>
-            </dependency>
-        </dependencies>
-    </dependencyManagement>
-
     <dependencies>
         <dependency>
             <groupId>nl.petereijgermans</groupId>

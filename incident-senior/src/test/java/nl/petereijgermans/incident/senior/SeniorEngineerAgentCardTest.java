@@ -17,8 +17,9 @@ class SeniorEngineerAgentCardTest {
                 .then()
                 .statusCode(200)
                 .body("name", equalTo("Senior Engineer Agent"))
-                .body("protocolVersion", equalTo("0.3.0"))
                 .body("url", equalTo("http://localhost:8080"))
+                .body("preferredTransport", equalTo("JSONRPC"))
+                .body("supportedInterfaces[0].url", equalTo("http://localhost:8080"))
                 .body("version", equalTo("1.0.0"))
                 .body("skills.id", contains("deep_debug"));
     }
